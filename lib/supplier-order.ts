@@ -11,18 +11,21 @@ export interface SupplierOrder {
   note?: string | null;
   /** Total cost price paid to the supplier for this order (all items), in rupees */
   cost_price?: number | null;
+  /** Shipping paid over and above DEFAULT_SHIPPING_COST, in rupees */
+  extra_shipping?: number | null;
   updated_at?: string;
 }
 
 // Courier cost added on top of the cost price (admin's own shipping cost).
-export const SHIPPING_COST_COD = 120;
-export const SHIPPING_COST_PREPAID = 65;
+// Same for every order (COD and prepaid); anything above it goes in extra_shipping.
+export const DEFAULT_SHIPPING_COST = 120;
 
 export interface SupplierProfit {
   orderPrice: number;
   costPrice: number;
+  /** DEFAULT_SHIPPING_COST + extraShipping */
   shippingCost: number;
-  isCod: boolean;
+  extraShipping: number;
   gst: number;
   /** orderPrice - costPrice - shippingCost  (before GST) */
   profitBeforeGst: number;
@@ -30,24 +33,20 @@ export interface SupplierProfit {
   profit: number;
 }
 
-/** COD (and partial-pay, since the balance is collected on delivery) = 120, prepaid = 65. */
-export function isCodLike(paymentMethod?: string | null): boolean {
-  return paymentMethod === 'cod' || paymentMethod === 'partial';
-}
-
 /** Returns null until a cost price has been entered. */
 export function computeSupplierProfit(
   order: { total_amount?: number | null; gst_amount?: number | null; payment_method?: string | null },
   costPrice: number | null | undefined,
+  extraShipping?: number | null,
 ): SupplierProfit | null {
   if (costPrice == null || !Number.isFinite(Number(costPrice))) return null;
   const orderPrice = Number(order.total_amount) || 0;
   const cost = Number(costPrice);
-  const isCod = isCodLike(order.payment_method);
-  const shippingCost = isCod ? SHIPPING_COST_COD : SHIPPING_COST_PREPAID;
+  const extra = Number(extraShipping) || 0;
+  const shippingCost = DEFAULT_SHIPPING_COST + extra;
   const gst = Number(order.gst_amount) || 0;
   const profitBeforeGst = orderPrice - cost - shippingCost;
-  return { orderPrice, costPrice: cost, shippingCost, isCod, gst, profitBeforeGst, profit: profitBeforeGst - gst };
+  return { orderPrice, costPrice: cost, shippingCost, extraShipping: extra, gst, profitBeforeGst, profit: profitBeforeGst - gst };
 }
 
 export const inr = (n: number) =>
@@ -92,12 +91,20 @@ export function validateSupplierOrder(raw: any): SupplierOrder | string {
     if (!Number.isFinite(n) || n < 0 || n > 10_000_000) return 'Cost price sahi nahi hai';
     cost_price = Math.round(n * 100) / 100;
   }
+  const rawExtra = raw?.extra_shipping;
+  let extra_shipping: number | null = null;
+  if (rawExtra !== null && rawExtra !== undefined && String(rawExtra).trim() !== '') {
+    const n = Number(rawExtra);
+    if (!Number.isFinite(n) || n < 0 || n > 100_000) return 'Additional shipping sahi nahi hai';
+    extra_shipping = Math.round(n * 100) / 100 || null;
+  }
   return {
     source,
     ordered_on,
     meesho_order_id: source === 'meesho' && meesho ? meesho : null,
     note: note || null,
     cost_price,
+    extra_shipping,
     updated_at: new Date().toISOString(),
   };
 }

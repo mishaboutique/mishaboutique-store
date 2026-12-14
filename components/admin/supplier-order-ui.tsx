@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
-  SUPPLIER_LABEL, SUPPLIER_QUEUE_EXIT_STATUSES, SupplierOrder, SupplierProfit, SupplierSource, agoLabel, computeSupplierProfit,
+  DEFAULT_SHIPPING_COST, SUPPLIER_LABEL, SUPPLIER_QUEUE_EXIT_STATUSES, SupplierOrder, SupplierProfit, SupplierSource, agoLabel, computeSupplierProfit,
   daysBetween, inr, parseDateOnly, shortDate, todayLocalISO, waDigits,
 } from '@/lib/supplier-order';
 
@@ -101,7 +101,7 @@ function profitTone(p: SupplierProfit) {
 }
 
 function ProfitBadge({ order, className = '' }: { order: SupplierUiOrder; className?: string }) {
-  const p = computeSupplierProfit(order, order.supplier_order?.cost_price);
+  const p = computeSupplierProfit(order, order.supplier_order?.cost_price, order.supplier_order?.extra_shipping);
   if (!p) return null;
   return (
     <span
@@ -121,7 +121,8 @@ function ProfitBreakdown({ p, hasCost }: { p: SupplierProfit; hasCost: boolean }
     <div className="space-y-1 rounded-lg border border-border/60 bg-muted/40 p-3 text-xs">
       {row('Order price', inr(p.orderPrice), 'font-medium')}
       {row('− Cost price', hasCost ? inr(p.costPrice) : 'daalna baaki', 'text-muted-foreground')}
-      {row(`− Shipping (${p.isCod ? 'COD' : 'Prepaid'})`, inr(p.shippingCost), 'text-muted-foreground')}
+      {row('− Shipping', inr(p.shippingCost - p.extraShipping), 'text-muted-foreground')}
+      {p.extraShipping > 0 && row('− Additional shipping', inr(p.extraShipping), 'text-muted-foreground')}
       {hasCost && row('= Profit (GST se pehle)', inr(p.profitBeforeGst), 'border-t pt-1 font-medium')}
       {row('− GST', inr(p.gst), 'text-muted-foreground')}
       {hasCost ? (
@@ -208,11 +209,13 @@ export function SupplierOrderControl({ order, onSaved }: { order: SupplierUiOrde
   const [meeshoId, setMeeshoId] = useState(sup?.meesho_order_id ?? '');
   const [note, setNote] = useState(sup?.note ?? '');
   const [costPrice, setCostPrice] = useState(sup?.cost_price != null ? String(sup.cost_price) : '');
+  const [extraShipping, setExtraShipping] = useState(sup?.extra_shipping ? String(sup.extra_shipping) : '');
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  if (isDead(order)) return null;
-  if (!sup && isLeftQueue(order)) return null; // already shipped, nothing to record
+  const dead = isDead(order);
+  if (dead && !sup && !order.tracking_number) return null; // kabhi bheja hi nahi
+  const gone = !sup && isLeftQueue(order); // ship ho chuka, supplier entry nahi hui
 
   const openDialog = (src?: SupplierSource) => {
     setSource(src ?? sup?.source ?? (seller ? 'whatsapp' : 'meesho'));
@@ -220,6 +223,7 @@ export function SupplierOrderControl({ order, onSaved }: { order: SupplierUiOrde
     setMeeshoId(sup?.meesho_order_id ?? '');
     setNote(sup?.note ?? '');
     setCostPrice(sup?.cost_price != null ? String(sup.cost_price) : '');
+    setExtraShipping(sup?.extra_shipping ? String(sup.extra_shipping) : '');
     setOpen(true);
   };
 
@@ -229,11 +233,15 @@ export function SupplierOrderControl({ order, onSaved }: { order: SupplierUiOrde
       const res = await fetch(`/api/admin/orders/${order.id}/supplier-order`, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: method === 'PUT' ? JSON.stringify({ source, ordered_on: date, meesho_order_id: meeshoId, note, cost_price: costPrice.trim() === '' ? null : costPrice }) : undefined,
+        body: method === 'PUT' ? JSON.stringify({ source, ordered_on: date, meesho_order_id: meeshoId, note, cost_price: costPrice.trim() === '' ? null : costPrice, extra_shipping: extraShipping.trim() === '' ? null : extraShipping }) : undefined,
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || 'Save nahi hua');
-      toast.success(method === 'PUT' ? 'Supplier order save ho gaya' : 'Supplier order hata diya');
+      if (method === 'PUT' && Number(extraShipping) > 0 && body.supplier_order?.extra_shipping == null) {
+        toast.error('Baaki save ho gaya, par additional shipping nahi: is store ki website abhi update nahi hui');
+      } else {
+        toast.success(method === 'PUT' ? 'Supplier order save ho gaya' : 'Supplier order hata diya');
+      }
       setOpen(false);
       onSaved();
     } catch (e) {
@@ -254,13 +262,13 @@ export function SupplierOrderControl({ order, onSaved }: { order: SupplierUiOrde
   };
 
   const hasCost = costPrice.trim() !== '' && Number.isFinite(Number(costPrice));
-  const livePreview = computeSupplierProfit(order, hasCost ? Number(costPrice) : 0);
+  const livePreview = computeSupplierProfit(order, hasCost ? Number(costPrice) : 0, Number(extraShipping) || 0);
   const supDays = sup ? daysBetween(parseDateOnly(sup.ordered_on)) : 0;
 
   return (
     <>
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
-        {sup && <ProfitBadge order={order} />}
+        {sup && !dead && <ProfitBadge order={order} />}
         {sup ? (
           <button
             type="button"
@@ -279,9 +287,9 @@ export function SupplierOrderControl({ order, onSaved }: { order: SupplierUiOrde
               onClick={() => openDialog()}
               className="flex items-center gap-1 rounded-full border border-primary/40 bg-primary/5 px-2 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary/10"
             >
-              <Store className="h-3 w-3" /> Supplier ko order
+              <Store className="h-3 w-3" /> {gone ? 'Cost / Shipping daalein' : 'Supplier ko order'}
             </button>
-            {seller && (
+            {seller && !gone && (
               <button
                 type="button"
                 onClick={() => {
@@ -358,6 +366,10 @@ export function SupplierOrderControl({ order, onSaved }: { order: SupplierUiOrde
             <label className="text-xs font-medium text-muted-foreground">
               Cost price ₹ (supplier ko diya, is order ka total)
               <Input type="number" inputMode="decimal" min="0" step="0.01" value={costPrice} onChange={(e) => setCostPrice(e.target.value)} placeholder="jaise 850" className="mt-1" />
+            </label>
+            <label className="text-xs font-medium text-muted-foreground">
+              Additional shipping ₹ (default ₹{DEFAULT_SHIPPING_COST} se jitna zyada laga)
+              <Input type="number" inputMode="decimal" min="0" step="0.01" value={extraShipping} onChange={(e) => setExtraShipping(e.target.value)} placeholder="jaise 40, nahi laga to khali chhodein" className="mt-1" />
             </label>
             {livePreview && <ProfitBreakdown p={livePreview} hasCost={hasCost} />}
             <label className="text-xs font-medium text-muted-foreground">
@@ -459,7 +471,7 @@ export function SupplierQueue({ orders, onOpen }: { orders: SupplierUiOrder[]; o
                   </li>
                 </ol>
 
-                {computeSupplierProfit(o, sup.cost_price) && (
+                {computeSupplierProfit(o, sup.cost_price, sup.extra_shipping) && (
                   <div className="mt-2"><ProfitBadge order={o} className="w-full justify-center py-1 text-xs" /></div>
                 )}
 
