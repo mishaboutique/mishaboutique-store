@@ -2,15 +2,15 @@
 
 import { useState } from 'react';
 import {
-  Check, CheckCircle2, Clock, Copy, Loader2, MessageCircle, PackageCheck, Search, ShoppingBag, Store, Trash2, Truck,
+  Check, CheckCircle2, Clock, Copy, Loader2, MessageCircle, PackageCheck, Search, ShoppingBag, Store, Trash2, TrendingUp, Truck,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
-  SUPPLIER_LABEL, SUPPLIER_QUEUE_EXIT_STATUSES, SupplierOrder, SupplierSource, agoLabel, daysBetween, parseDateOnly,
-  shortDate, todayLocalISO, waDigits,
+  SUPPLIER_LABEL, SUPPLIER_QUEUE_EXIT_STATUSES, SupplierOrder, SupplierProfit, SupplierSource, agoLabel, computeSupplierProfit,
+  daysBetween, inr, parseDateOnly, shortDate, todayLocalISO, waDigits,
 } from '@/lib/supplier-order';
 
 // Minimal shape of the admin Order this file needs (keeps it decoupled from
@@ -21,6 +21,9 @@ export interface SupplierUiOrder {
   created_at?: string;
   customer_name?: string;
   customer_phone?: string;
+  total_amount?: number;
+  gst_amount?: number | null;
+  payment_method?: string;
   shipping_address?: any;
   items: any[];
   supplier_order?: SupplierOrder | null;
@@ -86,6 +89,50 @@ function whatsappUrl(o: SupplierUiOrder) {
   const text = `Hi${seller?.whatsapp_name ? ` ${seller.whatsapp_name}` : ''}, mujhe ye order karna hai:\n\n${itemText(o)}\n\nDelivery details:\n${deliveryText(o)}\n\nPlease confirm & payment details bhejein.`;
   const digits = waDigits(seller?.whatsapp_number);
   return `https://wa.me/${digits ?? ''}?text=${encodeURIComponent(text)}`;
+}
+
+// ── Profit (highlighted) ────────────────────────────────────────────────────
+function profitTone(p: SupplierProfit) {
+  return p.profit > 0
+    ? 'border-emerald-300 bg-emerald-100 text-emerald-800'
+    : p.profit < 0
+      ? 'border-red-300 bg-red-100 text-red-700'
+      : 'border-amber-300 bg-amber-100 text-amber-800';
+}
+
+function ProfitBadge({ order, className = '' }: { order: SupplierUiOrder; className?: string }) {
+  const p = computeSupplierProfit(order, order.supplier_order?.cost_price);
+  if (!p) return null;
+  return (
+    <span
+      title={`Order ${inr(p.orderPrice)} − Cost ${inr(p.costPrice)} − Shipping ${inr(p.shippingCost)} − GST ${inr(p.gst)}`}
+      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${profitTone(p)} ${className}`}
+    >
+      <TrendingUp className="h-3 w-3" /> Profit {inr(p.profit)}
+    </span>
+  );
+}
+
+function ProfitBreakdown({ p, hasCost }: { p: SupplierProfit; hasCost: boolean }) {
+  const row = (label: string, val: string, cls = '') => (
+    <div className={`flex items-center justify-between ${cls}`}><span>{label}</span><span className="tabular-nums">{val}</span></div>
+  );
+  return (
+    <div className="space-y-1 rounded-lg border border-border/60 bg-muted/40 p-3 text-xs">
+      {row('Order price', inr(p.orderPrice), 'font-medium')}
+      {row('− Cost price', hasCost ? inr(p.costPrice) : 'daalna baaki', 'text-muted-foreground')}
+      {row(`− Shipping (${p.isCod ? 'COD' : 'Prepaid'})`, inr(p.shippingCost), 'text-muted-foreground')}
+      {hasCost && row('= Profit (GST se pehle)', inr(p.profitBeforeGst), 'border-t pt-1 font-medium')}
+      {row('− GST', inr(p.gst), 'text-muted-foreground')}
+      {hasCost ? (
+        <div className={`mt-1 flex items-center justify-between rounded-md border px-2 py-1.5 text-sm font-bold ${profitTone(p)}`}>
+          <span>Net profit</span><span className="tabular-nums">{inr(p.profit)}</span>
+        </div>
+      ) : (
+        <p className="border-t pt-1 text-[11px] text-muted-foreground">Cost price daalte hi net profit yahan dikhega</p>
+      )}
+    </div>
+  );
 }
 
 // ── Date timeline shown inside the order row's Date cell ───────────────────
@@ -160,6 +207,7 @@ export function SupplierOrderControl({ order, onSaved }: { order: SupplierUiOrde
   const [date, setDate] = useState(sup?.ordered_on ?? todayLocalISO());
   const [meeshoId, setMeeshoId] = useState(sup?.meesho_order_id ?? '');
   const [note, setNote] = useState(sup?.note ?? '');
+  const [costPrice, setCostPrice] = useState(sup?.cost_price != null ? String(sup.cost_price) : '');
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -171,6 +219,7 @@ export function SupplierOrderControl({ order, onSaved }: { order: SupplierUiOrde
     setDate(sup?.ordered_on ?? todayLocalISO());
     setMeeshoId(sup?.meesho_order_id ?? '');
     setNote(sup?.note ?? '');
+    setCostPrice(sup?.cost_price != null ? String(sup.cost_price) : '');
     setOpen(true);
   };
 
@@ -180,7 +229,7 @@ export function SupplierOrderControl({ order, onSaved }: { order: SupplierUiOrde
       const res = await fetch(`/api/admin/orders/${order.id}/supplier-order`, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: method === 'PUT' ? JSON.stringify({ source, ordered_on: date, meesho_order_id: meeshoId, note }) : undefined,
+        body: method === 'PUT' ? JSON.stringify({ source, ordered_on: date, meesho_order_id: meeshoId, note, cost_price: costPrice.trim() === '' ? null : costPrice }) : undefined,
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || 'Save nahi hua');
@@ -204,11 +253,14 @@ export function SupplierOrderControl({ order, onSaved }: { order: SupplierUiOrde
     }
   };
 
+  const hasCost = costPrice.trim() !== '' && Number.isFinite(Number(costPrice));
+  const livePreview = computeSupplierProfit(order, hasCost ? Number(costPrice) : 0);
   const supDays = sup ? daysBetween(parseDateOnly(sup.ordered_on)) : 0;
 
   return (
     <>
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
+        {sup && <ProfitBadge order={order} />}
         {sup ? (
           <button
             type="button"
@@ -303,6 +355,11 @@ export function SupplierOrderControl({ order, onSaved }: { order: SupplierUiOrde
                 <Input value={meeshoId} onChange={(e) => setMeeshoId(e.target.value)} placeholder="jaise 1234567890123456789" className="mt-1" />
               </label>
             )}
+            <label className="text-xs font-medium text-muted-foreground">
+              Cost price ₹ (supplier ko diya, is order ka total)
+              <Input type="number" inputMode="decimal" min="0" step="0.01" value={costPrice} onChange={(e) => setCostPrice(e.target.value)} placeholder="jaise 850" className="mt-1" />
+            </label>
+            {livePreview && <ProfitBreakdown p={livePreview} hasCost={hasCost} />}
             <label className="text-xs font-medium text-muted-foreground">
               Note (optional)
               <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="jaise advance diya, 2 din me dispatch" className="mt-1" />
@@ -401,6 +458,10 @@ export function SupplierQueue({ orders, onOpen }: { orders: SupplierUiOrder[]; o
                     <span className="text-muted-foreground">abhi nahi</span>
                   </li>
                 </ol>
+
+                {computeSupplierProfit(o, sup.cost_price) && (
+                  <div className="mt-2"><ProfitBadge order={o} className="w-full justify-center py-1 text-xs" /></div>
+                )}
 
                 {sup.note && <p className="mt-2 truncate text-[11px] italic text-muted-foreground">“{sup.note}”</p>}
 

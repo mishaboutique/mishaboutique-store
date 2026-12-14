@@ -9,8 +9,49 @@ export interface SupplierOrder {
   ordered_on: string;
   meesho_order_id?: string | null;
   note?: string | null;
+  /** Total cost price paid to the supplier for this order (all items), in rupees */
+  cost_price?: number | null;
   updated_at?: string;
 }
+
+// Courier cost added on top of the cost price (admin's own shipping cost).
+export const SHIPPING_COST_COD = 120;
+export const SHIPPING_COST_PREPAID = 65;
+
+export interface SupplierProfit {
+  orderPrice: number;
+  costPrice: number;
+  shippingCost: number;
+  isCod: boolean;
+  gst: number;
+  /** orderPrice - costPrice - shippingCost  (before GST) */
+  profitBeforeGst: number;
+  /** profitBeforeGst - gst  -> the real take-home profit */
+  profit: number;
+}
+
+/** COD (and partial-pay, since the balance is collected on delivery) = 120, prepaid = 65. */
+export function isCodLike(paymentMethod?: string | null): boolean {
+  return paymentMethod === 'cod' || paymentMethod === 'partial';
+}
+
+/** Returns null until a cost price has been entered. */
+export function computeSupplierProfit(
+  order: { total_amount?: number | null; gst_amount?: number | null; payment_method?: string | null },
+  costPrice: number | null | undefined,
+): SupplierProfit | null {
+  if (costPrice == null || !Number.isFinite(Number(costPrice))) return null;
+  const orderPrice = Number(order.total_amount) || 0;
+  const cost = Number(costPrice);
+  const isCod = isCodLike(order.payment_method);
+  const shippingCost = isCod ? SHIPPING_COST_COD : SHIPPING_COST_PREPAID;
+  const gst = Number(order.gst_amount) || 0;
+  const profitBeforeGst = orderPrice - cost - shippingCost;
+  return { orderPrice, costPrice: cost, shippingCost, isCod, gst, profitBeforeGst, profit: profitBeforeGst - gst };
+}
+
+export const inr = (n: number) =>
+  (n < 0 ? '-₹' : '₹') + Math.abs(Math.round(n * 100) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 
 export const SUPPLIER_LABEL: Record<SupplierSource, string> = {
   whatsapp: 'WhatsApp',
@@ -44,11 +85,19 @@ export function validateSupplierOrder(raw: any): SupplierOrder | string {
   }
   const meesho = clean(raw?.meesho_order_id, 60);
   const note = clean(raw?.note, 200);
+  const rawCost = raw?.cost_price;
+  let cost_price: number | null = null;
+  if (rawCost !== null && rawCost !== undefined && String(rawCost).trim() !== '') {
+    const n = Number(rawCost);
+    if (!Number.isFinite(n) || n < 0 || n > 10_000_000) return 'Cost price sahi nahi hai';
+    cost_price = Math.round(n * 100) / 100;
+  }
   return {
     source,
     ordered_on,
     meesho_order_id: source === 'meesho' && meesho ? meesho : null,
     note: note || null,
+    cost_price,
     updated_at: new Date().toISOString(),
   };
 }
