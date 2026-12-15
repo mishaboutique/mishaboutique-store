@@ -34,6 +34,26 @@ async function requireAdmin() {
   return verified.valid;
 }
 
+// GET — read-only list for the Master admin (categories live in this store's
+// own Supabase; Master pulls them so each product can pick this store's
+// real category + slug). Same admin-session-cookie check as every other route.
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  if (!(await requireAdmin())) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  const supabase = getSupabaseAdmin();
+  const { data, error } = await supabase
+    .from('categories')
+    .select('id, name, slug, description')
+    .order('name', { ascending: true });
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+  return NextResponse.json({ categories: data ?? [] });
+}
+
 // POST — create a category. Body: { name, slug, description? }
 export async function POST(req: Request) {
   if (!(await requireAdmin())) {
