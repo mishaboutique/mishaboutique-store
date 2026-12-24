@@ -37,6 +37,8 @@ export async function POST(req: Request) {
     name: input.name,
     slug: input.slug,
     description: input.description,
+    meta_title: input.meta_title || null,
+    meta_description: input.meta_description || null,
     price: input.price,
     // See the comment on this same line in the old lib/products-api.ts
     // createProduct(): final_price is NOT NULL and admin catalog products
