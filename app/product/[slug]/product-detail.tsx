@@ -687,7 +687,7 @@ export default function ProductDetail({
   // share text, etc. contradict the URL/swatch/selected colour. See
   // lib/variant-display-name.ts.
   const displayName = variant
-    ? getVariantDisplayName(product.name, product.colors?.[0], variant.color)
+    ? getVariantDisplayName(product.name, baseProduct?.colors?.[0], variant.color)
     : product.name;
 
   // SEO-friendly alt text, generated automatically from the product's own

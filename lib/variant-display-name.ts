@@ -24,20 +24,12 @@ export function getVariantDisplayName(
   const toColor = variantColor?.trim();
   if (!toColor) return name;
 
+  const wholeWord = (word: string) => new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+
+  // If the base colour is written in the name, swap it for the selected one.
   const fromColor = baseColor?.trim();
-  if (fromColor && fromColor.toLowerCase() === toColor.toLowerCase()) return name;
+  if (fromColor && wholeWord(fromColor).test(name)) return name.replace(wholeWord(fromColor), toColor);
 
-  // Match the base colour as a whole word/phrase (case-insensitive) so
-  // "Maroon" doesn't accidentally match inside an unrelated word.
-  if (fromColor) {
-    const escaped = fromColor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const pattern = new RegExp(`\\b${escaped}\\b`, 'i');
-    if (pattern.test(name)) {
-      return name.replace(pattern, toColor);
-    }
-  }
-
-  // No base colour to swap out (or it isn't part of the name text) --
-  // don't guess where to splice it in, just lead with the variant colour.
-  return `${toColor} ${name}`;
+  // Otherwise every colour (the first one too) gets its own name at the end.
+  return wholeWord(toColor).test(name) ? name : `${name} - ${toColor}`;
 }
