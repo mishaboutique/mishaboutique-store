@@ -179,7 +179,13 @@ export async function POST(req: Request) {
 
     // Generate 3 responsive sizes (-sm 480px, -md 900px, original 1600px)
     const { generateResponsiveSizes } = await import('@/lib/image-sizes');
-    const basePath = `${bucketFolder}/${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    // Image SEO: lead the file name with the product name when the caller sends one
+    const seoName = String(body?.name ?? '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .slice(0, 80)
+      .replace(/^-+|-+$/g, '');
+    const basePath = `${bucketFolder}/${seoName ? `${seoName}-` : ''}${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
     const sizes = await generateResponsiveSizes(uploadBuffer);
 
     let mainUrl = '';
